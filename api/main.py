@@ -157,6 +157,12 @@ MaxAltFreqParam = Annotated[float, Query(
     description='Optional upper bound on the intra-host alternate-allele frequency. For value v, this will '
                 'select bins [a, b) with b <= v.'
 )]
+GffFeatureParam = Annotated[str | None, Query(
+    description='Optional: return only this GFF feature (amino_acids.gff_feature, e.g. '
+                'YP_009724390.1_NC_045512.2 for SARS-CoV-2 spike); omit for one row per feature. List '
+                'valid values with GET /v1/mutations:gffFeatures, or only those a given phenotype metric '
+                'scores with GET /v1/phenotypeMetrics:gffFeature. An unknown feature returns an empty list.'
+)]
 
 
 def filter_query(columns_help: str, *, required: bool = True, alias: str = 'filter') -> Query:
@@ -418,15 +424,18 @@ async def get_sample_counts_for_lineage(
     days: DaysParam = DEFAULT_DAYS,
     max_span_days: MaxSpanParam = DEFAULT_MAX_SPAN_DAYS
 ):
-    return await DB.queries.samples.get_sample_counts_for_lineage(
-        group_by,
-        lineage_name,
-        lineage_system_name,
-        where,
-        date_bin,
-        days,
-        max_span_days
-    )
+    try:
+        return await DB.queries.samples.get_sample_counts_for_lineage(
+            group_by,
+            lineage_name,
+            lineage_system_name,
+            where,
+            date_bin,
+            days,
+            max_span_days
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 ############
 # VARIANTS #
@@ -906,7 +915,10 @@ async def get_lineage_counts_over_time(
     ),
     lineage: str | None = Query(
         None,
-        description='Optional: restrict to a single lineage (lineages.lineage_name); omit for all lineages'
+        description="Optional: restrict to a single lineage (lineages.lineage_name); omit for all lineages. "
+                    "A trailing '*' (e.g. XFG*) sums the lineage and all its descendants into one row per "
+                    "bin (and lineage system), and the response's lineage keeps the '*'. Pass "
+                    "lineage_system_name with a wildcard, since the name may exist in several systems."
         ),
     lineage_system_name: str | None = Query(
         None,
@@ -924,9 +936,12 @@ async def get_lineage_counts_over_time(
         description='Optional: only count samples whose collection midpoint is within this many days before today'
         ),
 ):
-    return await DB.queries.lineages.get_lineage_counts_over_time(
-        date_bin, days, where, max_span_days, days_before_today, lineage, lineage_system_name
-    )
+    try:
+        return await DB.queries.lineages.get_lineage_counts_over_time(
+            date_bin, days, where, max_span_days, days_before_today, lineage, lineage_system_name
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get(
@@ -1009,6 +1024,24 @@ async def get_mutation_profile(
 )
 async def get_all_phenotype_metrics():
     return await DB.queries.phenotype_metrics.get_all_pheno_metrics()
+
+
+@router.get(
+    '/phenotypeMetrics:gffFeature',
+    response_model=List[str],
+    tags=[TAG_PHENOTYPE],
+    summary='List the GFF features (genes/products) that a phenotype metric has scores for'
+)
+async def get_phenotype_metric_gff_features(
+    phenotype_metric_name: str = Query(
+        ...,
+        description='Phenotype metric, matched against phenotype_metrics.phenotype_metric_name (e.g. delta_bind). '
+                    'Returns the distinct amino_acids.gff_feature values of the amino-acid changes this metric '
+                    'scores, usable as the gff_feature param of the phenotypeMetricValues aggregate endpoints. '
+                    'Empty list if the metric name is unknown.'
+    ),
+):
+    return await DB.queries.phenotype_metrics.get_gff_features_for_pheno_metric(phenotype_metric_name)
 
 
 @router.get(
@@ -1106,6 +1139,7 @@ async def get_phenotype_metric_values_for_mutations_by_sample_and_collection_dat
     ),
     gff_feature: str | None = None,
     max_span_days: MaxSpanParam = DEFAULT_MAX_SPAN_DAYS,
+    gff_feature: GffFeatureParam = None,
 ):
     return await DB.queries.phenotype_metrics.get_pheno_value_for_mutations_by_sample_and_collection_date(
         date_bin,
@@ -1138,7 +1172,8 @@ async def get_phenotype_metric_values_for_variants_by_sample_and_collection_date
         ),
     max_span_days: MaxSpanParam = DEFAULT_MAX_SPAN_DAYS,
     min_alt_freq: MinAltFreqParam = 0,
-    max_alt_freq: MaxAltFreqParam = 1
+    max_alt_freq: MaxAltFreqParam = 1,
+    gff_feature: GffFeatureParam = None,
 ):
     return await DB.queries.phenotype_metrics.get_pheno_value_for_variants_by_sample_and_collection_date(
         date_bin,
@@ -1147,7 +1182,8 @@ async def get_phenotype_metric_values_for_variants_by_sample_and_collection_date
         max_span_days,
         where,
         min_alt_freq,
-        max_alt_freq
+        max_alt_freq,
+        gff_feature
     )
 
 

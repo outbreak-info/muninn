@@ -42,6 +42,20 @@ async def get_min_max_pheno_metric_value(phenotype_metric_name: str) -> List:
     return [min_val, max_val]
 
 
+async def get_gff_features_for_pheno_metric(phenotype_metric_name: str) -> List[str]:
+    query = f"""
+        select distinct aa.{ColumnNames.gff_feature}
+        from {TableNames.phenotype_metric_values} pmv
+        inner join {TableNames.phenotype_metrics} pm on pm.id = pmv.{ColumnNames.phenotype_metric_id}
+        inner join {TableNames.amino_acids} aa on aa.id = pmv.{ColumnNames.amino_acid_id}
+        where pm.{ColumnNames.phenotype_metric_name} = :pm_name
+        order by aa.{ColumnNames.gff_feature}
+    """
+    async with get_async_session() as session:
+        res = await session.execute(text(query), {'pm_name': phenotype_metric_name})
+    return [row[0] for row in res.all()]
+
+
 async def count_variants_or_mutations_gte_pheno_value_by_collection_date(
     date_bin: DateBinOpt,
     phenotype_metric_name: str,
@@ -381,6 +395,13 @@ async def get_pheno_value_for_mutations_by_sample_and_collection_date(
     if samples_where is not None:
         user_where_clause = f'and ({parser.parse(samples_where)})'
 
+    params = {
+        'pm_name': phenotype_metric_name,
+        'max_span_days': max_span_days,
+    }
+    if gff_feature is not None:
+        params['gff_feature'] = gff_feature
+
     lineages_join_and_where = ''
     if lineages_where is not None:
         lineages_join_and_where = \
@@ -470,11 +491,23 @@ async def get_pheno_value_for_variants_by_sample_and_collection_date(
     max_span_days: int,
     where: str | None,
     min_alt_freq: float,
-    max_alt_freq: float
+    max_alt_freq: float,
+    gff_feature: str | None = None
 ) -> List[Dict]:
     user_where_clause = ''
     if where is not None:
         user_where_clause = f'and ({parser.parse(where)})'
+
+    # Restrict to one feature as early as possible: everything downstream (bitmap union and
+    # intersection per change, per-sample sums) starts from `scored`.
+    gff_feature_join = ''
+    gff_feature_params = {}
+    if gff_feature is not None:
+        gff_feature_join = (
+            f'inner join {TableNames.amino_acids} aa_f on aa_f.id = pmv.{ColumnNames.amino_acid_id} '
+            f'and aa_f.{ColumnNames.gff_feature} = :gff_feature'
+        )
+        gff_feature_params['gff_feature'] = gff_feature
 
     extract_clause = get_extract_clause(COLLECTION_DATE, date_bin, days)
     group_by_clause = get_group_by_clause(date_bin, extra_cols=[ColumnNames.gff_feature])
@@ -533,6 +566,7 @@ async def get_pheno_value_for_variants_by_sample_and_collection_date(
                   select pmv.{ColumnNames.amino_acid_id} as aa_id, pmv.value as value
                   from {TableNames.phenotype_metric_values} pmv
                   inner join {TableNames.phenotype_metrics} pm on pm.id = pmv.{ColumnNames.phenotype_metric_id}
+                  {gff_feature_join}
                   where pm.{ColumnNames.phenotype_metric_name} = :pm_name
               ),
               {per_sample_cte}
@@ -562,7 +596,7 @@ async def get_pheno_value_for_variants_by_sample_and_collection_date(
             {
                 'pm_name': phenotype_metric_name,
                 'max_span_days': max_span_days
-            } | alt_freq_params
+            } | alt_freq_params | gff_feature_params
         )
         rows = res.mappings().all()
     out_data = []
