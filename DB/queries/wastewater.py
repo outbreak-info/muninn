@@ -5,7 +5,7 @@ from sqlalchemy import Result
 
 from DB.engine import get_async_session
 from DB.queries.date_count_helpers import get_extract_clause, get_group_by_clause, \
-    get_date_column_names, get_order_by_cause, MID_COLLECTION_DATE_CALCULATION, YEAR, CHUNK
+    get_date_column_names, get_order_by_clause, MID_COLLECTION_DATE_CALCULATION, YEAR, CHUNK
 from DB.queries.lineage_helpers import get_lineage_ids_query, parse_lineage_name
 from DB.textutils import text
 from api.models import LineageAbundanceWithSampleInfo, AverageLineageAbundanceInfo, SampleInfo
