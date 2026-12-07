@@ -1,8 +1,5 @@
 from typing import List, Dict
 
-from DB.queries.intrahost_helpers import get_alt_freq_where
-from DB.textutils import text
-
 from DB.engine import get_async_session
 from DB.queries.counts import count_samples_by_column, count_samples_by_simple_date, \
     count_samples_by_collection_date, count_samples_by_lineage_and_simple_date, \
@@ -11,6 +8,7 @@ from DB.queries.date_count_helpers import get_extract_clause, get_group_by_claus
     MID_COLLECTION_DATE_CALCULATION, get_date_column_names
 from DB.queries.helpers import get_ih_table_and_change_cols
 from DB.queries.intrahost_helpers import get_alt_freq_where
+from DB.queries.lineage_helpers import get_lineage_ids_query
 from DB.queries.lineages import get_sample_counts_by_lineage
 from DB.textutils import text
 from api.models import SampleInfo, LineageCountInfo
@@ -314,7 +312,7 @@ async def get_sample_counts_for_lineage(
     async with get_async_session() as session:
         res = await session.execute(
             text(query),
-            lineage_ids_query | date_params
+            lineage_ids_params | date_params
         )
 
     out = []
